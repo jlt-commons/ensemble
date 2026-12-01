@@ -89,13 +89,17 @@
 
 (defn- call-from-outside [tag srv request timeout-ms]
   (let [p (promise)
-        hook (act/on-exit! srv (fn [reason] (deliver p [:down reason])))]
-    (act/! srv [tag {:promise p} request])
-    (let [r (if timeout-ms (deref p timeout-ms [:down :timeout]) @p)]
-      (act/cancel-exit! srv hook)
-      (if (= :reply (first r))
-        (second r)
-        (throw (failure (second r) request))))))
+        hook (act/on-exit! srv (fn [reason] (deliver p [:down reason])))
+        ;; the hook goes in a finally: a caller killed while it waits (a
+        ;; fiber given a deadline) would otherwise leave it on srv until srv
+        ;; exits
+        r (try
+            (act/! srv [tag {:promise p} request])
+            (if timeout-ms (deref p timeout-ms [:down :timeout]) @p)
+            (finally (act/cancel-exit! srv hook)))]
+    (if (= :reply (first r))
+      (second r)
+      (throw (failure (second r) request)))))
 
 (defn- request!
   "Send [tag from request] to srv and wait for the reply, as call! does."

@@ -523,3 +523,27 @@
     (is (= :ping (deref out 3000 :no-answer)))
     (gs/stop! a)
     (gs/stop! b)))
+
+(defrecord NeverReplies []
+  gs/Server
+  (init [_] [:ok nil])
+  (handle-call [_ _ _ st] [:noreply st])
+  (handle-cast [_ _ st] [:noreply st])
+  (handle-info [_ _ st] [:noreply st])
+  (handle-timeout [_ st] [:noreply st])
+  (handle-continue [_ _ st] [:noreply st])
+  (terminate [_ _ _] nil))
+
+(deftest a-killed-caller-leaves-no-exit-hook-on-the-server
+  ;; a call from off any actor puts an on-exit! hook on the server; a caller
+  ;; fiber killed while it waits must still take its hook away
+  (let [s (gs/start (->NeverReplies))
+        hooks #(count @(::act/monitors s))
+        before (hooks)
+        callers (doall (repeatedly 5 #(fib/spawn (fn [] (gs/call! s :ping 60000)))))]
+    (loop [i 0] (when (and (< (hooks) (+ before 5)) (< i 100)) (sleep 5) (recur (inc i))))
+    (is (= (+ before 5) (hooks)) "each waiting caller has a hook")
+    (doseq [f callers] (fib/kill! f (ex-info "deadline" {})))
+    (loop [i 0] (when (and (> (hooks) before) (< i 100)) (sleep 5) (recur (inc i))))
+    (is (= before (hooks)))
+    (gs/stop! s)))
