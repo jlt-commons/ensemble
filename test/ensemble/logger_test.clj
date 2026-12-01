@@ -124,8 +124,10 @@
       (finally (log/set-handler! old)))))
 
 (defn- stubborn [_]
-  ;; ignores :shutdown, so it is killed when its shutdown time is up
-  (act/spawn-link (fn [] (act/trap-exit! true) (receive [:never nil]))))
+  ;; ignores :shutdown, so it is killed when its shutdown time is up.  It
+  ;; traps from its spawn: a trap-exit! in its body could come after the
+  ;; supervisor's :shutdown, which would then end it as it was told
+  (act/spawn-link (fn [] (receive [:never nil])) {:trap true}))
 
 (deftest a-simple-one-for-one-supervisor-reports-a-child-it-had-to-kill
   (capturing rs
