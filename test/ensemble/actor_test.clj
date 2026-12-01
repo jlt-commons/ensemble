@@ -495,3 +495,16 @@
   (let [a (act/spawn (fn [] (receive [{:k v} [:matched v]] [m [:other m]])))]
     (act/! a (sorted-map 1 :a))
     (is (= [:other {1 :a}] (act/join a 1000)) "the actor is not crashed by the sorted map's compare")))
+
+(deftest a-fiber-spawned-by-an-actor-is-not-that-actor
+  ;; jolt fibers convey bindings, so a plain fiber started inside an actor
+  ;; used to see *actor* bound and answer it from self (issue #18)
+  (let [a (act/spawn (fn []
+                       (let [me (act/self)
+                             p (promise)]
+                         (fib/spawn #(deliver p [(act/self) (act/node)]))
+                         [me (deref p 1000 :none)])))
+        [me [in-fiber node]] (act/join a 2000)]
+    (is (= a me))
+    (is (nil? in-fiber))
+    (is (= (act/node) node))))

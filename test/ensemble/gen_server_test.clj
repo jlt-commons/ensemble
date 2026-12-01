@@ -3,7 +3,8 @@
             [clojure.test :refer [deftest is testing]]
             [ensemble.actor :as act :refer [receive]]
             [ensemble.gen-server :as gs]
-            [ensemble.registry :as reg]))
+            [ensemble.registry :as reg]
+            [jolt.fibers :as fib]))
 
 (defn- sleep [ms] (a/<!! (a/timeout ms)))
 
@@ -489,3 +490,36 @@
     (loop [i 0] (when (and (nil? (act/whereis ::mine)) (< i 100)) (sleep 5) (recur (inc i))))
     (is (= 0 (gs/call! ::mine [:get])))
     (gs/stop! s)))
+
+(defrecord Echo18 []
+  gs/Server
+  (init [_] [:ok nil])
+  (handle-call [_ req _ st] [:reply req st])
+  (handle-cast [_ _ st] [:noreply st])
+  (handle-info [_ _ st] [:noreply st])
+  (handle-timeout [_ st] [:noreply st])
+  (handle-continue [_ _ st] [:noreply st])
+  (terminate [_ _ _] nil))
+
+(defrecord SpawnsAFiber [out target]
+  gs/Server
+  (init [_]
+    (fib/spawn #(deliver out (try (gs/call! target :ping 1000)
+                                  (catch Exception e [:threw (:reason (ex-data e))]))))
+    [:ok nil])
+  (handle-call [_ _ _ st] [:reply nil st])
+  (handle-cast [_ _ st] [:noreply st])
+  (handle-info [_ _ st] [:noreply st])
+  (handle-timeout [_ st] [:noreply st])
+  (handle-continue [_ _ st] [:noreply st])
+  (terminate [_ _ _] nil))
+
+(deftest a-fiber-spawned-in-a-callback-can-call-a-server
+  ;; issue #18: the fiber inherited the server's identity, so call! waited in
+  ;; a receive it could never run and timed out
+  (let [b (gs/start (->Echo18))
+        out (promise)
+        a (gs/start (->SpawnsAFiber out b))]
+    (is (= :ping (deref out 3000 :no-answer)))
+    (gs/stop! a)
+    (gs/stop! b)))
