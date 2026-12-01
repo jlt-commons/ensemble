@@ -547,3 +547,30 @@
     (loop [i 0] (when (and (> (hooks) before) (< i 100)) (sleep 5) (recur (inc i))))
     (is (= before (hooks)))
     (gs/stop! s)))
+
+(defrecord InitWaits [me go]
+  gs/Server
+  (init [_] (deliver me (act/self)) (deref go 5000 nil) [:ok nil])
+  (handle-call [_ _ _ st] [:reply nil st])
+  (handle-cast [_ _ st] [:noreply st])
+  (handle-info [_ _ st] [:noreply st])
+  (handle-timeout [_ st] [:noreply st])
+  (handle-continue [_ _ st] [:noreply st])
+  (terminate [_ _ _] nil))
+
+(deftest a-killed-starter-leaves-no-exit-hook-on-the-server
+  ;; start waits for init with an on-exit! hook on the server; a starter
+  ;; killed while init runs must still take its hook away
+  (let [me (promise)
+        go (promise)
+        starter (fib/spawn (fn [] (gs/start (->InitWaits me go))))
+        s (deref me 2000 nil)
+        hooks #(count @(::act/monitors s))]
+    (loop [i 0] (when (and (zero? (hooks)) (< i 100)) (sleep 5) (recur (inc i))))
+    (is (= 1 (hooks)) "the starter waits with a hook")
+    (fib/kill! starter (ex-info "deadline" {}))
+    (deliver go true)
+    (loop [i 0] (when (and (pos? (hooks)) (< i 100)) (sleep 5) (recur (inc i))))
+    (is (= 0 (hooks)))
+    (is (nil? (gs/call! s :anything 1000)) "the server runs on")
+    (gs/stop! s)))
