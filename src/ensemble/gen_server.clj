@@ -89,13 +89,17 @@
 
 (defn- call-from-outside [tag srv request timeout-ms]
   (let [p (promise)
-        hook (act/on-exit! srv (fn [reason] (deliver p [:down reason])))]
-    (act/! srv [tag {:promise p} request])
-    (let [r (if timeout-ms (deref p timeout-ms [:down :timeout]) @p)]
-      (act/cancel-exit! srv hook)
-      (if (= :reply (first r))
-        (second r)
-        (throw (failure (second r) request))))))
+        hook (act/on-exit! srv (fn [reason] (deliver p [:down reason])))
+        ;; the hook goes in a finally: a caller killed while it waits (a
+        ;; fiber given a deadline) would otherwise leave it on srv until srv
+        ;; exits
+        r (try
+            (act/! srv [tag {:promise p} request])
+            (if timeout-ms (deref p timeout-ms [:down :timeout]) @p)
+            (finally (act/cancel-exit! srv hook)))]
+    (if (= :reply (first r))
+      (second r)
+      (throw (failure (second r) request)))))
 
 (defn- request!
   "Send [tag from request] to srv and wait for the reply, as call! does."
@@ -449,8 +453,10 @@
   [srv ack timeout what]
   (let [hook (act/on-exit! srv (fn [reason] (deliver ack [:error reason])))
         t (when-not (= :infinity timeout) timeout)
-        r (if t (deref ack t [:timeout]) @ack)]
-    (act/cancel-exit! srv hook)
+        ;; in a finally, as in call-from-outside: a starter killed while it
+        ;; waits must not leave its hook on srv
+        r (try (if t (deref ack t [:timeout]) @ack)
+               (finally (act/cancel-exit! srv hook)))]
     (case (first r)
       :ok srv
       :ignore :ignore
@@ -527,11 +533,13 @@
          hook (act/on-exit! target (fn [r] (deliver p r)))]
      (if (= :noproc (deref p 0 nil))
        (throw (failure :noproc [:stop reason]))
-       (do
-         (act/! target [::stop reason])
-         (let [r (if timeout-ms (deref p timeout-ms ::timeout) @p)]
-           (act/cancel-exit! target hook)
-           (cond
-             (= ::timeout r) (throw (failure :timeout [:stop reason]))
-             (= reason r) :ok
-             :else (throw (failure r [:stop reason])))))))))
+       ;; in a finally, as in call-from-outside: a stopper killed while it
+       ;; waits must not leave its hook on target
+       (let [r (try
+                 (act/! target [::stop reason])
+                 (if timeout-ms (deref p timeout-ms ::timeout) @p)
+                 (finally (act/cancel-exit! target hook)))]
+         (cond
+           (= ::timeout r) (throw (failure :timeout [:stop reason]))
+           (= reason r) :ok
+           :else (throw (failure r [:stop reason]))))))))
