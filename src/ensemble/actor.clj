@@ -64,9 +64,11 @@
     (when (identical? @(::fiber a) (fib/current-fiber)) a)))
 
 (defn node
-  "The node the current code runs on: its actor's, or *node*."
+  "The node the current code runs on: its actor's, or *node*.  A plain
+  fiber spawned inside an actor is not that actor, but it runs on the
+  actor's node, so this reads *actor* rather than self."
   []
-  (if-let [a (self)] (::node a) *node*))
+  (if-let [a *actor*] (::node a) *node*))
 
 (defn actor?
   "True when x is a local actor."
