@@ -56,12 +56,17 @@
   (keyword "nonode@nohost"))
 
 (defn self
-  "The actor this code is running as, or nil outside an actor."
+  "The actor this code is running as, or nil outside an actor.  *actor* is
+  bound around an actor's body, and jolt fibers convey bindings, so a plain
+  fiber spawned there sees it too; only the actor's own fiber is the actor."
   []
-  *actor*)
+  (when-let [a *actor*]
+    (when (identical? @(::fiber a) (fib/current-fiber)) a)))
 
 (defn node
-  "The node the current code runs on: its actor's, or *node*."
+  "The node the current code runs on: its actor's, or *node*.  A plain
+  fiber spawned inside an actor is not that actor, but it runs on the
+  actor's node, so this reads *actor* rather than self."
   []
   (if-let [a *actor*] (::node a) *node*))
 

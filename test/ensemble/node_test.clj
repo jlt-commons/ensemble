@@ -7,7 +7,8 @@
             [ensemble.gen-server :as gs]
             [ensemble.node :as node]
             [ensemble.sys :as sys]
-            [ensemble.transport :as tr]))
+            [ensemble.transport :as tr]
+            [jolt.fibers :as fib]))
 
 (defn- sleep [ms] (a/<!! (a/timeout ms)))
 
@@ -337,3 +338,19 @@
         c (tr/-connect (node/loopback) :someone a)]
     (tr/-start c (fn [_] nil) (fn [] (deliver closed true)))
     (is (true? (deref closed 2000 false)))))
+
+(defn- report-nodes [out]
+  (receive [_ (let [p (promise)]
+                (fib/spawn #(deliver p (act/node)))
+                (deliver out [(act/node) (deref p 1000 :none)]))]))
+
+(deftest a-fiber-spawned-by-an-actor-runs-on-the-actors-node
+  ;; a hibernating actor wakes on a fiber spawned from its sender, which
+  ;; conveys the sender's *node*; a plain fiber the actor starts then is not
+  ;; the actor (issue #18) but still runs on the actor's node
+  (let [[a b] (two-nodes)
+        out (promise)
+        x (node/with-node b (act/spawn (fn [] (act/hibernate! report-nodes out))))]
+    (sleep 50)
+    (node/with-node a (act/! x :wake))
+    (is (= [b b] (deref out 2000 :timeout)))))
